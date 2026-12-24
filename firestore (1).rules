@@ -1,0 +1,18 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function admin() {
+      return request.auth != null && request.auth.token.email_verified
+        && request.auth.token.email == 'trtanzim.yt@gmail.com';
+    }
+    match /{collection}/{id} {
+      allow read: if collection in ['products', 'categories', 'sellers', 'campaigns', 'settings', 'reviews'];
+      allow write: if admin();
+    }
+    match /orders/{id} {
+      allow create: if request.resource.data.orderStatus == 'Pending Confirmation'
+        && request.resource.data.paymentStatus in ['Pending COD', 'Awaiting verification'];
+      allow read, update, delete: if admin();
+    }
+  }
+}
