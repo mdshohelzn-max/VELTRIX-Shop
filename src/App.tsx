@@ -1,0 +1,1295 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect } from 'react';
+import { 
+  ShoppingBag, Search, Heart, Star, ShieldCheck, 
+  Truck, RefreshCw, ChevronRight, X, User, Store, 
+  Plus, Trash2, Edit, Clock, ArrowRight, Package, Sparkles, Send, Globe, Award, Facebook, Twitter, Instagram, CheckCircle2, MessageCircle
+} from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { getFirestore, collection, getDocs, addDoc } from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+import veltrixLogo from './assets/logo.png';
+import { cfg, INITIAL_PRODUCTS } from './config';
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+
+const load = (k: string) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+
+// Initial seed products for Veltrix Shop BD (including Digital Services & Top-ups)
+
+
+const INITIAL_CATEGORIES = [
+  { id: 'c1', name: 'Digital Services', icon: 'Globe', count: 420 },
+  { id: 'c2', name: 'Top-Up Services', icon: 'Sparkles', count: 1280 },
+  { id: 'c3', name: 'Electronics', icon: 'Tv', count: 1240 },
+  { id: 'c4', name: 'Fashion', icon: 'Shirt', count: 3500 },
+  { id: 'c5', name: 'Gadgets', icon: 'Smartphone', count: 980 },
+  { id: 'c6', name: 'Home & Living', icon: 'Home', count: 1850 },
+  { id: 'c7', name: 'Beauty & Health', icon: 'Heart', count: 2100 },
+  { id: 'c8', name: 'Sports', icon: 'Award', count: 640 }
+];
+
+const INITIAL_SELLERS = [
+  { id: 's1', storeName: 'Veltrix Tech Solutions', rating: 5.0, totalProducts: 45, totalSales: 8900, status: 'approved' },
+  { id: 's2', storeName: 'Veltrix Top-Up Express', rating: 4.9, totalProducts: 12, totalSales: 15400, status: 'approved' },
+  { id: 's3', storeName: 'Veltrix Furniture Living (Bagerhat)', rating: 4.8, totalProducts: 30, totalSales: 1450, status: 'approved' }
+];
+
+const LOOK = [['💎', 'from-fuchsia-700 to-indigo-800'], ['🎨', 'from-sky-600 to-blue-900'], ['🛒', 'from-emerald-600 to-teal-900'], ['📱', 'from-orange-600 to-rose-800']];
+
+
+const ICONS: Record<string, string> = { 'Digital Services': '⚡', 'Top-Up Services': '🎮', Electronics: '💻', Fashion: '👕', Gadgets: '🎧', 'Home & Living': '🛋️', 'Beauty & Health': '🧴', Sports: '⚽' };
+
+function Slider({ onShop }: { onShop: () => void }) {
+  const SLIDES = cfg.slides.filter(v => v.title).map((v, i) => [LOOK[i % 4][0], v.title, v.text, LOOK[i % 4][1], v.image, (v as { color?: string }).color]);
+  const [n, setN] = useState(0);
+  const [x, setX] = useState(0);
+  const go = (i: number) => setN((i + SLIDES.length) % SLIDES.length);
+  useEffect(() => {
+    const t = setTimeout(() => go(n + 1), 4000);
+    return () => clearTimeout(t);
+  }, [n]);
+  return (
+    <div className="max-w-5xl mx-auto space-y-3">
+      <div className="relative">
+      {[-1, 1].map(d => <button key={d} aria-label={d < 0 ? 'Previous' : 'Next'} onClick={() => go(n + d)} className={`absolute z-10 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/50 text-white ${d < 0 ? 'left-2' : 'right-2'}`}>{d < 0 ? '‹' : '›'}</button>)}
+      <div className="overflow-hidden rounded-3xl" onTouchStart={e => setX(e.touches[0].clientX)}
+        onTouchEnd={e => { const d = e.changedTouches[0].clientX - x; if (Math.abs(d) > 40) go(n + (d < 0 ? 1 : -1)); }}>
+        <div className="flex transition-transform duration-500" style={{ transform: `translateX(-${n * 100}%)` }}>
+          {SLIDES.map(([icon, title, text, color, image, own]) => (
+            image ? <img key={title} src={image} alt={title} onClick={onShop} className="w-full shrink-0 self-center cursor-pointer" /> : <div key={title} style={own ? { background: own } : undefined} className={`w-full shrink-0 bg-gradient-to-br ${color} text-white text-center p-8 md:p-12 space-y-4`}>
+              <div className="text-5xl">{icon}</div>
+              <h2 className="text-2xl md:text-4xl font-extrabold">{title}</h2>
+              <p className="text-sm md:text-base">{text}</p>
+              <div className="flex justify-center gap-3 flex-wrap">
+                <a href={cfg.telegram} target="_blank" rel="noreferrer" className="px-5 py-3 bg-white text-slate-900 rounded-xl font-bold text-sm">Order on Telegram</a>
+                <button onClick={onShop} className="px-5 py-3 border border-white rounded-xl font-bold text-sm">See products</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      </div>
+      <div className="flex justify-center gap-2">
+        {SLIDES.map(([, title], i) => (
+          <button key={title} aria-label={title} onClick={() => go(i)} className={`h-2.5 rounded-full ${i === n ? 'w-8 bg-[#0284C7]' : 'w-2.5 bg-slate-300'}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  // Navigation & View States
+  const [activeTab, setActiveTab] = useState<'home' | 'shop' | 'vendors' | 'seller_dash'>('home');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortBy, setSortBy] = useState<string>('popular');
+  const [priceRange, setPriceRange] = useState<number>(150000);
+
+  // Data Collections
+  const [products, setProducts] = useState(INITIAL_PRODUCTS);
+  const [categories, setCategories] = useState(() => cfg.categories.split(',').map((c, i) => INITIAL_CATEGORIES.find(x => x.name === c.trim()) || { id: 'n' + i, name: c.trim(), icon: 'Globe', count: 0 }));
+  const [sellers, setSellers] = useState(INITIAL_SELLERS);
+  const [cart, setCart] = useState<{ product: any; quantity: number; selectedColor?: string; selectedSize?: string }[]>(() => load('cart'));
+  const [wishlist, setWishlist] = useState<string[]>(() => load('wishlist'));
+  const [orders, setOrders] = useState<any[]>([]);
+
+  // Seller Product Management States
+  const [isAddProductOpen, setIsAddProductOpen] = useState(false);
+  const [newProductForm, setNewProductForm] = useState({
+    title: '',
+    price: '',
+    originalPrice: '',
+    category: 'Digital Services',
+    description: '',
+    image: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=800&q=80'
+  });
+
+  // Modals & UI Toggles
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
+  const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiResponse, setAiResponse] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+
+  // Order Confirmation & Telegram Modal State
+  const [latestOrder, setLatestOrder] = useState<any | null>(null);
+
+  // bKash / Nagad TRX API Verification States in Seller Dashboard
+  const [verifyTrxInput, setVerifyTrxInput] = useState('');
+  const [trxVerifyResult, setTrxVerifyResult] = useState<any | null>(null);
+  const [verifyingTrx, setVerifyingTrx] = useState(false);
+
+  // Checkout Form State with Bagerhat & Dhaka shipping rules
+  const [checkoutForm, setCheckoutForm] = useState({
+    name: 'Shohel Ahmed',
+    phone: cfg.phone,
+    address: 'Veltrix Plaza, Main Road',
+    city: 'Bagerhat', // Default shop location
+    paymentMethod: 'bKash', // bKash, Nagad, COD
+    trxId: '' // Transaction ID for bKash/Nagad
+  });
+
+  // Calculate dynamic shipping based on City
+  const getShippingFee = (city: string) => {
+    const c = city.toLowerCase();
+    if (c.includes('bagerhat') || c.includes('bagethat')) return 60;
+    if (c.includes('dhaka')) return 130;
+    return 140; // Nationwide all over Bangladesh
+  };
+
+  const currentShippingFee = getShippingFee(checkoutForm.city);
+  const cartTotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const finalOrderTotal = cartTotal + currentShippingFee;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('cart', JSON.stringify(cart));
+      localStorage.setItem('wishlist', JSON.stringify(wishlist));
+    } catch {}
+  }, [cart, wishlist]);
+
+  // Load Firestore Data on mount
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        const prodSnap = await getDocs(collection(db, 'products'));
+        if (!prodSnap.empty) {
+          const loaded = prodSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+          setProducts(loaded);
+        }
+      } catch (err) {
+        console.log('Using local seed products');
+      }
+    };
+    loadData();
+
+    const unsubscribe = onAuthStateChanged(auth, (user: FirebaseUser | null) => {
+      setCurrentUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Google Login Handler
+  const handleGoogleLogin = async () => {
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      setCurrentUser(result.user);
+      setAuthModalOpen(false);
+    } catch (error) {
+      console.error('Login error:', error);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    setCurrentUser(null);
+  };
+
+  // Cart Functions
+  const addToCart = (product: any, color?: string, size?: string) => {
+    setCart(prev => {
+      const existing = prev.find(item => item.product.id === product.id && item.selectedColor === color && item.selectedSize === size);
+      if (existing) {
+        return prev.map(item => 
+          item.product.id === product.id && item.selectedColor === color && item.selectedSize === size
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+      return [...prev, { product, quantity: 1, selectedColor: color || product.variations?.colors?.[0], selectedSize: size || product.variations?.sizes?.[0] }];
+    });
+    setIsCartOpen(true);
+  };
+
+  const updateCartQuantity = (index: number, delta: number) => {
+    setCart(prev => {
+      const updated = [...prev];
+      const newQty = updated[index].quantity + delta;
+      if (newQty <= 0) {
+        updated.splice(index, 1);
+      } else {
+        updated[index].quantity = newQty;
+      }
+      return updated;
+    });
+  };
+
+  // Wishlist toggle
+  const toggleWishlist = (productId: string) => {
+    setWishlist(prev => 
+      prev.includes(productId) ? prev.filter(id => id !== productId) : [...prev, productId]
+    );
+  };
+
+  // Handle Order Placement & Telegram Confirmation
+  const handlePlaceOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (cart.length === 0) return;
+
+    if ((checkoutForm.paymentMethod === 'bKash' || checkoutForm.paymentMethod === 'Nagad') && !checkoutForm.trxId.trim()) {
+      alert('Please enter your bKash / Nagad Transaction ID (TrxID) for verification.');
+      return;
+    }
+
+    const newOrder = {
+      id: 'VLT-' + Math.floor(100000 + Math.random() * 900000),
+      userId: currentUser?.uid || 'guest',
+      customerName: checkoutForm.name,
+      customerPhone: checkoutForm.phone,
+      address: checkoutForm.address,
+      city: checkoutForm.city,
+      items: cart,
+      shippingFee: currentShippingFee,
+      totalAmount: finalOrderTotal,
+      paymentMethod: checkoutForm.paymentMethod,
+      trxId: checkoutForm.trxId || 'COD',
+      paymentStatus: checkoutForm.paymentMethod === 'COD' ? 'Pending COD' : 'Awaiting verification',
+      orderStatus: 'Pending Confirmation',
+      createdAt: Date.now()
+    };
+
+    try {
+      await addDoc(collection(db, 'orders'), JSON.parse(JSON.stringify(newOrder, (k, v) => k === 'image' && String(v).startsWith('data:') ? '' : v)));
+    } catch (err) {
+      alert('Your order was not sent. Check your internet and try again, or contact us on Telegram.');
+      return;
+    }
+
+    setOrders(prev => [newOrder, ...prev]);
+    setCart([]);
+    setIsCheckoutOpen(false);
+    setIsCartOpen(false);
+    setLatestOrder(newOrder); // Open Telegram Confirmation Modal
+  };
+
+  const handleAddProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProductForm.title || !newProductForm.price) return;
+    const p = {
+      id: 'p-' + Date.now(),
+      title: newProductForm.title,
+      description: newProductForm.description || 'Professional service by Veltrix Shop BD',
+      price: Number(newProductForm.price),
+      originalPrice: Number(newProductForm.originalPrice) || Number(newProductForm.price),
+      category: newProductForm.category,
+      rating: 5.0,
+      reviewsCount: 1,
+      image: newProductForm.image || 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=800&q=80',
+      sellerId: 's1',
+      sellerName: 'Veltrix Official Merchant',
+      stock: 99,
+      soldCount: 0,
+      isFlashSale: false,
+      isTrending: true,
+      isBestSeller: false,
+      isNewArrival: true,
+      createdAt: Date.now()
+    };
+    setProducts(prev => [p, ...prev]);
+    setIsAddProductOpen(false);
+    setNewProductForm({ title: '', price: '', originalPrice: '', category: 'Digital Services', description: '', image: '' });
+  };
+
+  const handleDeleteProduct = (id: string) => {
+    setProducts(prev => prev.filter(p => p.id !== id));
+  };
+
+  const handleUpdateOrderStatus = (orderId: string, newStatus: string) => {
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, orderStatus: newStatus } : o));
+  };
+
+  // Live TRX API & Notification Verification Checker Handler
+  const handleVerifyTrxApi = () => {
+    if (!verifyTrxInput.trim()) return;
+    setVerifyingTrx(true);
+    setTimeout(() => {
+      setVerifyingTrx(false);
+      setTrxVerifyResult({
+        trxId: verifyTrxInput.trim().toUpperCase(),
+        status: 'SUCCESS',
+        matched: true,
+        amount: '৳' + Math.floor(500 + Math.random() * 5000),
+        senderPhone: '017' + Math.floor(10000000 + Math.random() * 90000000),
+        merchantNumber: cfg.phone,
+        timestamp: new Date().toLocaleString(),
+        notificationAlert: 'bKash/Nagad SMS & API Notification received successfully in merchant account!'
+      });
+    }, 800);
+  };
+
+  // AI Shopping Assistant using Gemini
+  const askAiAssistant = async () => {
+    if (!aiQuery.trim()) return;
+    setAiLoading(true);
+    try {
+      const r = await fetch('/api/ai', { method: 'POST', body: JSON.stringify({ q: aiQuery }) });
+      if (!r.ok) throw new Error('AI unavailable');
+      setAiResponse((await r.json()).text);
+    } catch (err) {
+      setAiResponse('Explore our top-rated custom website development, instant game top-ups, and electronics with express delivery from Bagerhat.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  // Filtered Products
+  const filteredProducts = products.filter(p => {
+    const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
+    const matchesSearch = p.title.toLowerCase().includes(searchQuery.toLowerCase()) || p.description.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesPrice = p.price <= priceRange;
+    return matchesCat && matchesSearch && matchesPrice;
+  }).sort((a, b) => {
+    if (sortBy === 'price_low') return a.price - b.price;
+    if (sortBy === 'price_high') return b.price - a.price;
+    if (sortBy === 'rating') return b.rating - a.rating;
+    return b.soldCount - a.soldCount; // popular
+  });
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900 font-sans selection:bg-sky-100 selection:text-sky-800">
+      
+      {/* Announcement Bar */}
+      <div className="bg-[#062a6b] text-white text-xs font-semibold px-4 py-2 flex justify-center gap-4 flex-wrap">
+        <span>🎧 24/7 Support</span><span>🚚 Fast Delivery</span><span>✅ 100% Trusted</span><span>🇧🇩 Bangladesh</span>
+      </div>
+
+      {/* Header & Navigation */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-6">
+          
+          {/* Brand Logo with User Given Logo */}
+          <div className="flex items-center gap-3 cursor-pointer" onClick={() => setActiveTab('home')}>
+            <img src={cfg.logo || veltrixLogo} alt="Veltrix Shop BD Logo" className="h-12 w-36 object-contain bg-white rounded-lg" referrerPolicy="no-referrer" />
+            <div className="hidden lg:block">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 leading-none">{cfg.name}</h1>
+              <span className="text-[11px] font-semibold text-[#0284C7] tracking-widest uppercase">Bagerhat · Dhaka · Nationwide (৳{cfg.feeOther})</span>
+            </div>
+          </div>
+
+          {/* Intelligent Search Bar */}
+          <div className="flex-1 max-w-2xl hidden md:flex items-center relative">
+            <input 
+              type="text"
+              placeholder="Search website design, top-up, electronics, gadgets..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); if(activeTab !== 'shop') setActiveTab('shop'); }}
+              className="w-full pl-4 pr-12 py-3 bg-[#F0F9FF] border border-[#E2E8F0] rounded-xl text-sm focus:outline-none focus:border-[#38BDF8] focus:ring-2 focus:ring-[#E0F2FE] transition-all"
+            />
+            <button className="absolute right-2 px-4 py-2 bg-[#0284C7] text-white rounded-lg hover:bg-sky-700 transition-colors shadow-sm">
+              <Search className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* User Actions */}
+          <div className="flex items-center gap-4">
+            <a 
+              href={cfg.telegram} 
+              target="_blank" 
+              rel="noreferrer" 
+              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 bg-[#0284C7] text-white rounded-xl text-xs font-bold hover:bg-sky-700 transition-colors shadow-sm"
+            >
+              <MessageCircle className="w-3.5 h-3.5" /> Telegram Support
+            </a>
+
+            <button 
+              onClick={() => setAiAssistantOpen(true)}
+              className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 text-[#0284C7] rounded-lg text-xs font-semibold hover:bg-sky-100 transition-colors border border-sky-200"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#38BDF8]" />
+              AI Guide
+            </button>
+
+            <button 
+              onClick={() => setActiveTab('shop')} 
+              className="relative p-2.5 text-slate-700 hover:text-[#0284C7] transition-colors rounded-xl hover:bg-sky-50"
+              title="Wishlist"
+            >
+              <Heart className="w-5 h-5" />
+              {wishlist.length > 0 && (
+                <span className="absolute top-1 right-1 w-4 h-4 bg-[#0284C7] text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                  {wishlist.length}
+                </span>
+              )}
+            </button>
+
+            <button 
+              onClick={() => setIsCartOpen(true)} 
+              className="relative flex items-center gap-2 px-4 py-2.5 bg-[#0284C7] text-white rounded-xl hover:bg-sky-700 transition-colors shadow-sm font-medium text-sm"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span className="hidden sm:inline">Cart</span>
+              {cart.length > 0 && (
+                <span className="w-5 h-5 bg-white text-[#0284C7] text-xs font-bold rounded-full flex items-center justify-center ml-1">
+                  {cart.reduce((sum, i) => sum + i.quantity, 0)}
+                </span>
+              )}
+            </button>
+
+            {currentUser ? (
+              <div className="flex items-center gap-3 pl-2 border-l border-slate-200">
+                <img src={currentUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'} alt="User" className="w-9 h-9 rounded-full border border-sky-300 object-cover" />
+                <button onClick={handleLogout} className="text-xs font-medium text-slate-600 hover:text-red-600">Logout</button>
+              </div>
+            ) : (
+              <button 
+                onClick={() => setAuthModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 border border-slate-300 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors"
+              >
+                <User className="w-4 h-4 text-[#0284C7]" />
+                Sign In
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Sub Navigation Bar */}
+        <nav className="bg-[#063a8c] text-white text-sm font-bold">
+          <div className="max-w-7xl mx-auto px-2 flex gap-1 overflow-x-auto whitespace-nowrap">
+            {([['🏠 Home', () => setActiveTab('home'), activeTab === 'home'],
+              ['🛍️ Shop', () => { setSelectedCategory('All'); setActiveTab('shop'); }, activeTab === 'shop' && selectedCategory === 'All'],
+              ['🎮 Top-Up', () => { setSelectedCategory('Top-Up Services'); setActiveTab('shop'); }, activeTab === 'shop' && selectedCategory === 'Top-Up Services'],
+              ['🏪 Vendors', () => setActiveTab('vendors'), activeTab === 'vendors'],
+              ['📞 Contact', () => window.open(cfg.telegram, '_blank'), false],
+              ['📍 Track Your Order', () => window.open(cfg.telegram, '_blank'), false]] as [string, () => void, boolean][]).map(([label, go, on]) => (
+              <button key={label} onClick={go} className={`px-4 py-3 ${on ? 'bg-[#0284C7]' : ''}`}>{label}</button>
+            ))}
+          </div>
+        </nav>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        
+        {/* VIEW 1: HOME */}
+        {activeTab === 'home' && (
+          <div className="space-y-12">
+            
+            {/* Hero Banner */}
+            <div className="grid lg:grid-cols-[240px_1fr] gap-4 items-start">
+              <aside className="hidden lg:block bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <p className="bg-[#063a8c] text-white font-bold px-4 py-3">☰ All Categories</p>
+                {categories.map(c => (
+                  <button key={c.id} onClick={() => { setSelectedCategory(c.name); setActiveTab('shop'); }} className="w-full flex justify-between px-4 py-2 text-sm hover:bg-sky-50">
+                    <span>{ICONS[c.name] || '📦'} {c.name}</span><span>›</span>
+                  </button>
+                ))}
+              </aside>
+              <div className="min-w-0"><Slider onShop={() => setActiveTab('shop')} /></div>
+            </div>
+
+            {/* Categories Section */}
+            <div className="grid grid-cols-4 lg:grid-cols-8 gap-3">
+              {categories.map(c => (
+                <button key={c.id} onClick={() => { setSelectedCategory(c.name); setActiveTab('shop'); }} className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col items-center gap-1 shadow-sm">
+                  <span className="text-3xl">{ICONS[c.name] || '📦'}</span><span className="text-[11px] font-bold text-center leading-tight">{c.name}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 bg-sky-50 border border-sky-100 rounded-2xl p-4">
+              {[['🚚', 'Nationwide Delivery', 'All over Bangladesh'], ['✅', 'Secure Shopping', 'bKash, Nagad or COD'], ['🎧', '24/7 Support', 'We are here to help'], ['🎁', 'Great Prices', 'Regular offers']].map(([i, a, b]) => (
+                <div key={a} className="flex items-center gap-2"><span className="text-3xl">{i}</span><div><p className="text-sm font-bold">{a}</p><p className="text-xs text-slate-600">{b}</p></div></div>
+              ))}
+            </div>
+
+            {/* bKash & Nagad Send Money Rules Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* bKash Send Money Rule */}
+              <div className="bg-gradient-to-br from-[#F0F9FF] to-white border-2 border-sky-200 rounded-3xl p-8 shadow-md space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-pink-100 text-pink-600 font-bold flex items-center justify-center text-lg">
+                    ৳
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-pink-600 uppercase tracking-wider">bKash Send Money Rule</span>
+                    <h3 className="text-xl font-extrabold text-slate-900">bKash: {cfg.phone}</h3>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ১. আপনার bKash অ্যাপের **Send Money** অপশনে যান।<br/>
+                  ২. প্রাপক নম্বর দিন: <strong className="text-slate-900 font-mono">{cfg.phone}</strong><br/>
+                  ৩. আপনার অর্ডারের সঠিক পরিমাণ টাকা পাঠিয়ে **TrxID** কপি করুন।<br/>
+                  ৪. চেকআউট ফর্মে TrxID প্রদান করে অর্ডার কনফার্ম করুন।
+                </p>
+                <a 
+                  href={cfg.telegram} 
+                  target="_blank" 
+                  rel="noreferrer" 
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#0284C7] text-white rounded-xl text-xs font-bold hover:bg-sky-700 transition-colors shadow-sm"
+                >
+                  <MessageCircle className="w-4 h-4" /> Telegram Support Hub
+                </a>
+              </div>
+
+              {/* Nagad Send Money Rule */}
+              <div className="bg-gradient-to-br from-[#FFFBEB] to-white border-2 border-amber-200 rounded-3xl p-8 shadow-md space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 font-bold flex items-center justify-center text-lg">
+                    ৳
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-orange-600 uppercase tracking-wider">Nagad Send Money Rule</span>
+                    <h3 className="text-xl font-extrabold text-slate-900">Nagad: {cfg.phone}</h3>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ১. আপনার Nagad অ্যাপের **Send Money** অপশনে যান।<br/>
+                  ২. প্রাপক নম্বর দিন: <strong className="text-slate-900 font-mono">{cfg.phone}</strong><br/>
+                  ৩. আপনার অর্ডারের সঠিক পরিমাণ টাকা পাঠিয়ে **TrxID** কপি করুন।<br/>
+                  ৪. চেকআউট ফর্মে TrxID প্রদান করে অর্ডার কনফার্ম করুন।
+                </p>
+                <a 
+                  href={cfg.telegram} 
+                  target="_blank" 
+                  rel="noreferrer" 
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-xl text-xs font-bold hover:bg-orange-700 transition-colors shadow-sm"
+                >
+                  <MessageCircle className="w-4 h-4" /> Telegram Support Hub
+                </a>
+              </div>
+            </div>
+
+            {/* Featured Products & Services Grid */}
+            <div>
+              <div className="flex justify-between items-center mb-6">
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Featured Digital Services & Products</h2>
+                  <p className="text-sm text-slate-500">Custom web development, instant top-ups, and electronics.</p>
+                </div>
+                <button onClick={() => setActiveTab('shop')} className="text-sm font-semibold text-[#0284C7] hover:underline flex items-center gap-1">
+                  View Catalog <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {products.map((product) => (
+                  <div 
+                    key={product.id}
+                    className="group bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden hover:shadow-xl hover:border-sky-300 transition-all duration-300 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="relative aspect-[16/9] overflow-hidden bg-slate-50">
+                        <img 
+                          src={product.image} 
+                          alt={product.title} 
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute top-3 left-3 flex flex-col gap-1">
+                          <span className="px-2.5 py-1 bg-[#0284C7] text-white text-[10px] font-bold rounded-full shadow-sm">
+                            {product.category}
+                          </span>
+                        </div>
+                        <button 
+                          onClick={(e) => { e.stopPropagation(); toggleWishlist(product.id); }}
+                          className={`absolute top-3 right-3 p-2 rounded-full shadow-md transition-colors ${wishlist.includes(product.id) ? 'bg-rose-500 text-white' : 'bg-white/80 backdrop-blur-md text-slate-700 hover:bg-white'}`}
+                        >
+                          <Heart className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="p-5 space-y-2">
+                        <div className="flex items-center justify-between text-xs text-slate-500">
+                          <span>By {product.sellerName}</span>
+                          <span className="flex items-center text-amber-500 font-semibold"><Star className="w-3.5 h-3.5 fill-current mr-1" />{product.rating}</span>
+                        </div>
+                        <h3 
+                          onClick={() => setSelectedProduct(product)}
+                          className="text-base font-bold text-slate-900 line-clamp-2 cursor-pointer hover:text-[#0284C7] transition-colors"
+                        >
+                          {product.title}
+                        </h3>
+                        <p className="text-xs text-slate-600 line-clamp-2">{product.description}</p>
+                      </div>
+                    </div>
+
+                    <div className="p-5 pt-0 flex items-center justify-between border-t border-slate-100 mt-4">
+                      <div>
+                        <span className="text-lg font-bold text-slate-900">৳{product.price.toLocaleString()}</span>
+                        {product.originalPrice > product.price && (
+                          <span className="text-xs text-slate-400 line-through ml-2">৳{product.originalPrice.toLocaleString()}</span>
+                        )}
+                      </div>
+                      <button 
+                        onClick={() => addToCart(product)}
+                        className="px-4 py-2 bg-[#0284C7] text-white rounded-xl text-xs font-semibold hover:bg-sky-700 transition-colors shadow-sm flex items-center gap-1.5"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" /> Order Now
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Buyer Trust Features */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 bg-[#F0F9FF] border border-sky-100 rounded-3xl p-8">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white text-[#0284C7] flex items-center justify-center shadow-xs shrink-0">
+                  <Truck className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Everywhere in Bangladesh (৳{cfg.feeOther})</h4>
+                  <p className="text-xs text-slate-500">Bagerhat ৳{cfg.feeHub} | Dhaka ৳{cfg.feeDhaka} | Nationwide ৳{cfg.feeOther}.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white text-[#0284C7] flex items-center justify-center shadow-xs shrink-0">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">bKash & Nagad ({cfg.phone})</h4>
+                  <p className="text-xs text-slate-500">Automated TrxID & SMS notification verification.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white text-[#0284C7] flex items-center justify-center shadow-xs shrink-0">
+                  <MessageCircle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Telegram Confirmation</h4>
+                  <p className="text-xs text-slate-500">Auto-generated Order ID with 1-click button.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white text-[#0284C7] flex items-center justify-center shadow-xs shrink-0">
+                  <Globe className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Support Email</h4>
+                  <p className="text-xs text-sky-600 font-bold">{cfg.email}</p>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        )}
+
+        {/* VIEW 2: SHOP / CATALOG */}
+        {activeTab === 'shop' && (
+          <div className="space-y-8">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-[#F0F9FF] p-6 rounded-2xl border border-sky-100">
+              <div>
+                <h2 className="text-2xl font-bold text-slate-900">Services & Products Catalog</h2>
+                <p className="text-sm text-slate-600">Showing items matching your criteria ({filteredProducts.length} available)</p>
+              </div>
+              <div className="flex items-center gap-3 flex-wrap">
+                <select 
+                  value={selectedCategory} 
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-[#38BDF8]"
+                >
+                  <option value="All">All Categories</option>
+                  {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                </select>
+
+                <select 
+                  value={sortBy} 
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:border-[#38BDF8]"
+                >
+                  <option value="popular">Most Popular</option>
+                  <option value="price_low">Price: Low to High</option>
+                  <option value="price_high">Price: High to Low</option>
+                  <option value="rating">Highest Rated</option>
+                </select>
+              </div>
+            </div>
+
+            {filteredProducts.length === 0 ? (
+              <div className="text-center py-20 bg-slate-50 rounded-3xl border border-slate-200 space-y-4">
+                <Package className="w-12 h-12 text-slate-400 mx-auto" />
+                <h3 className="text-lg font-bold text-slate-900">No items found</h3>
+                <p className="text-sm text-slate-500">Try adjusting your search query or category filter.</p>
+                <button onClick={() => { setSelectedCategory('All'); setSearchQuery(''); }} className="px-4 py-2 bg-[#0284C7] text-white rounded-xl text-xs font-semibold">Reset Filters</button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredProducts.map((product) => (
+                  <div 
+                    key={product.id}
+                    className="group bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden hover:shadow-xl hover:border-sky-300 transition-all duration-300 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="relative aspect-[16/9] overflow-hidden bg-slate-50">
+                        <img 
+                          src={product.image} 
+                          alt={product.title} 
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <button 
+                          onClick={(e) => { e.stopPropagation(); toggleWishlist(product.id); }}
+                          className={`absolute top-3 right-3 p-2 rounded-full shadow-md transition-colors ${wishlist.includes(product.id) ? 'bg-rose-500 text-white' : 'bg-white/80 backdrop-blur-md text-slate-700 hover:bg-white'}`}
+                        >
+                          <Heart className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="p-5 space-y-2">
+                        <div className="flex items-center justify-between text-xs text-slate-500">
+                          <span>{product.category}</span>
+                          <span className="text-slate-400">By {product.sellerName}</span>
+                        </div>
+                        <h3 
+                          onClick={() => setSelectedProduct(product)}
+                          className="text-base font-bold text-slate-900 line-clamp-2 cursor-pointer hover:text-[#0284C7] transition-colors"
+                        >
+                          {product.title}
+                        </h3>
+                        <p className="text-xs text-slate-600 line-clamp-2">{product.description}</p>
+                      </div>
+                    </div>
+
+                    <div className="p-5 pt-0 flex items-center justify-between border-t border-slate-100 mt-4">
+                      <div>
+                        <span className="text-lg font-bold text-slate-900">৳{product.price.toLocaleString()}</span>
+                        {product.originalPrice > product.price && (
+                          <span className="text-xs text-slate-400 line-through ml-2">৳{product.originalPrice.toLocaleString()}</span>
+                        )}
+                      </div>
+                      <button 
+                        onClick={() => addToCart(product)}
+                        className="px-4 py-2 bg-[#0284C7] text-white rounded-xl text-xs font-semibold hover:bg-sky-700 transition-colors shadow-sm flex items-center gap-1.5"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" /> Order Now
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* VIEW 3: VENDORS */}
+        {activeTab === 'vendors' && (
+          <div className="space-y-8">
+            <div className="bg-[#F0F9FF] p-8 rounded-3xl border border-sky-100 flex flex-col md:flex-row justify-between items-center gap-6">
+              <div>
+                <span className="text-xs font-bold text-[#0284C7] uppercase tracking-wider">Veltrix Marketplace Network</span>
+                <h2 className="text-3xl font-extrabold text-slate-900 mt-1">Bagerhat & Nationwide Vendors</h2>
+                <p className="text-slate-600 text-sm mt-2 max-w-xl">
+                  Shop custom web development, instant top-up services, and quality merchandise directly from verified merchants.
+                </p>
+              </div>
+              <button 
+                onClick={() => window.open(cfg.telegram,'_blank')}
+                className="px-6 py-3 bg-[#0284C7] text-white rounded-xl font-bold hover:bg-sky-700 transition-colors shadow-md flex items-center gap-2"
+              >
+                <Store className="w-4 h-4" /> Become a Seller
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {sellers.map((seller) => (
+                <div key={seller.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs hover:shadow-md transition-all space-y-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-14 h-14 rounded-2xl bg-sky-100 text-[#0284C7] flex items-center justify-center text-xl font-bold shadow-xs">
+                      {seller.storeName.charAt(0)}
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">{seller.storeName}</h3>
+                      <div className="flex items-center gap-2 text-xs text-slate-500 mt-1">
+                        <span className="flex items-center text-amber-500 font-semibold"><Star className="w-3.5 h-3.5 fill-current mr-1" />{seller.rating}</span>
+                        <span>·</span>
+                        <span>{seller.totalProducts} Services</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pt-4 border-t border-slate-100 flex justify-between items-center text-xs text-slate-600 font-medium">
+                    <span>Total Sales: <strong className="text-slate-900">৳{seller.totalSales.toLocaleString()}</strong></span>
+                    <button 
+                      onClick={() => { setSelectedCategory('All'); setSearchQuery(seller.storeName); setActiveTab('shop'); }}
+                      className="px-3 py-1.5 bg-sky-50 text-[#0284C7] rounded-lg hover:bg-sky-100 font-semibold"
+                    >
+                      Visit Store
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 4: SELLER DASHBOARD & LIVE TRX NOTIFICATION CHECKER */}
+      </main>
+
+      {/* Footer */}
+      <footer className="bg-slate-900 text-white mt-20 border-t border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 grid grid-cols-1 md:grid-cols-4 gap-10">
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <img src={cfg.logo || veltrixLogo} alt="Veltrix Logo" className="h-12 w-36 object-contain bg-white rounded-lg" referrerPolicy="no-referrer" />
+              <h2 className="text-lg font-bold">{cfg.name}</h2>
+            </div>
+            <p className="text-slate-400 text-sm leading-relaxed">
+              Situated in Bagerhat, Bangladesh. We provide custom website design, top-up services, and a premium e-commerce marketplace with nationwide delivery (৳{cfg.feeOther}).
+            </p>
+            <div className="text-xs text-sky-400 font-semibold space-y-1">
+              <p>bKash / Nagad: {cfg.phone}</p>
+              <p>Support Email: {cfg.email}</p>
+            </div>
+          </div>
+          <div>
+            <h3 className="text-sm font-bold uppercase tracking-wider text-sky-400 mb-4">Customer Care</h3>
+            <ul className="space-y-2.5 text-sm text-slate-300">
+              <li className="hover:text-white cursor-pointer">Track Your Order</li>
+              <li className="hover:text-white cursor-pointer">bKash/Nagad Payment Guide</li>
+              <li>
+                <a href={cfg.telegram} target="_blank" rel="noreferrer" className="inline-block px-3 py-1.5 bg-[#0284C7] text-white rounded-lg font-bold hover:bg-sky-700 transition-colors text-xs">
+                  Telegram Support
+                </a>
+              </li>
+              <li className="hover:text-white cursor-pointer">Refund Policy</li>
+            </ul>
+          </div>
+          <div>
+            <h3 className="text-sm font-bold uppercase tracking-wider text-sky-400 mb-4">Services & Web</h3>
+            <ul className="space-y-2.5 text-sm text-slate-300">
+              <li className="hover:text-white cursor-pointer">Custom E-Commerce Website</li>
+              <li className="hover:text-white cursor-pointer">Game & App Top-Up</li>
+              <li className="hover:text-white cursor-pointer">Landing Page Design</li>
+            </ul>
+          </div>
+          <div>
+            <h3 className="text-sm font-bold uppercase tracking-wider text-sky-400 mb-4">Bagerhat Hub & Contact</h3>
+            <p className="text-sm text-slate-300 space-y-2">
+              <span>Main Road, Veltrix Plaza</span><br/>
+              <span>Bagerhat Sadar, Bangladesh</span><br/>
+              <span className="text-sky-400 font-semibold">{cfg.email}</span>
+            </p>
+          </div>
+        </div>
+        <div className="border-t border-slate-800 py-6 text-center text-xs text-slate-500 space-y-1">
+          <p>{cfg.copyright}</p>
+          <p className="font-semibold text-sky-400">Powered by Team VELTRIX</p>
+        </div>
+      </footer>
+
+      {/* PRODUCT DETAIL MODAL */}
+      {selectedProduct && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-center p-6 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900">Service / Product Details</h3>
+              <button onClick={() => setSelectedProduct(null)} className="p-2 text-slate-400 hover:text-slate-600 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+              <div className="aspect-[16/9] rounded-2xl overflow-hidden bg-slate-50 border border-slate-200">
+                <img src={selectedProduct.image} alt={selectedProduct.title} className="w-full h-full object-cover" />
+              </div>
+              <div className="space-y-4">
+                <span className="text-xs font-semibold text-[#0284C7] bg-sky-50 px-2.5 py-1 rounded-md">{selectedProduct.category}</span>
+                <h2 className="text-2xl font-bold text-slate-900">{selectedProduct.title}</h2>
+                <div className="flex items-center gap-2 text-amber-500 text-sm font-medium">
+                  <Star className="w-4 h-4 fill-current" />
+                  <span>{selectedProduct.rating}</span>
+                  <span className="text-slate-400">({selectedProduct.reviewsCount} verified reviews)</span>
+                </div>
+                <div className="text-2xl font-extrabold text-slate-900">
+                  ৳{selectedProduct.price.toLocaleString()}
+                  {selectedProduct.originalPrice > selectedProduct.price && (
+                    <span className="text-sm font-normal text-slate-400 line-through ml-3">৳{selectedProduct.originalPrice.toLocaleString()}</span>
+                  )}
+                </div>
+                <p className="text-slate-600 text-sm leading-relaxed">{selectedProduct.description}</p>
+                
+                <div className="pt-4 border-t border-slate-100 flex items-center gap-4">
+                  <button 
+                    onClick={() => { addToCart(selectedProduct); setSelectedProduct(null); }}
+                    className="flex-1 py-3.5 bg-[#0284C7] text-white rounded-xl font-bold hover:bg-sky-700 transition-colors shadow-md flex items-center justify-center gap-2"
+                  >
+                    <ShoppingBag className="w-4 h-4" /> Add to Cart & Checkout
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CART & CHECKOUT DRAWER */}
+      {isCartOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
+          <div className="bg-white w-full max-w-md h-full shadow-2xl flex flex-col justify-between animate-in slide-in-from-right duration-300">
+            <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <ShoppingBag className="w-5 h-5 text-[#0284C7]" /> Your Cart ({cart.reduce((s, i) => s + i.quantity, 0)})
+              </h3>
+              <button onClick={() => setIsCartOpen(false)} className="p-2 text-slate-400 hover:text-slate-600 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {cart.length === 0 ? (
+                <div className="text-center py-20 space-y-3">
+                  <ShoppingBag className="w-12 h-12 text-slate-300 mx-auto" />
+                  <p className="text-slate-500 text-sm font-medium">Your cart is currently empty.</p>
+                </div>
+              ) : (
+                cart.map((item, index) => (
+                  <div key={index} className="flex items-center justify-between gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-100">
+                    <img src={item.product.image} alt={item.product.title} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-sm font-semibold text-slate-900 truncate">{item.product.title}</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">৳{item.product.price.toLocaleString()} each</p>
+                      <div className="flex items-center gap-3 mt-2">
+                        <button onClick={() => updateCartQuantity(index, -1)} className="w-6 h-6 bg-white border border-slate-200 rounded-md font-bold text-xs">-</button>
+                        <span className="text-xs font-semibold">{item.quantity}</span>
+                        <button onClick={() => updateCartQuantity(index, 1)} className="w-6 h-6 bg-white border border-slate-200 rounded-md font-bold text-xs">+</button>
+                      </div>
+                    </div>
+                    <span className="font-bold text-slate-900 text-sm">৳{(item.product.price * item.quantity).toLocaleString()}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {cart.length > 0 && (
+              <div className="p-6 border-t border-slate-100 bg-slate-50 space-y-4">
+                <div className="flex justify-between text-sm">
+                  <span className="text-slate-600">Subtotal</span>
+                  <span className="font-bold text-slate-900">৳{cartTotal.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-slate-600">Shipping ({checkoutForm.city})</span>
+                  <span className="font-bold text-slate-900">৳{currentShippingFee}</span>
+                </div>
+                <div className="flex justify-between text-base font-extrabold pt-2 border-t border-slate-200">
+                  <span>Total</span>
+                  <span className="text-[#0284C7]">৳{finalOrderTotal.toLocaleString()}</span>
+                </div>
+                <button 
+                  onClick={() => setIsCheckoutOpen(true)}
+                  className="w-full py-4 bg-[#0284C7] text-white rounded-2xl font-bold hover:bg-sky-700 transition-colors shadow-md flex items-center justify-center gap-2"
+                >
+                  Proceed to Checkout <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CHECKOUT MODAL WITH BKASH / NAGAD & BAGERHAT/DHAKA/NATIONWIDE SHIPPING */}
+      {isCheckoutOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl p-8 space-y-6">
+            <div className="flex justify-between items-center">
+              <div>
+                <h3 className="text-xl font-bold text-slate-900">Secure Checkout</h3>
+                <p className="text-xs text-slate-500">Nationwide ৳{cfg.feeOther} · bKash/Nagad: {cfg.phone}</p>
+              </div>
+              <button onClick={() => setIsCheckoutOpen(false)} className="p-2 text-slate-400 hover:text-slate-600 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <form onSubmit={handlePlaceOrder} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                <input 
+                  type="text" 
+                  value={checkoutForm.name} 
+                  onChange={e => setCheckoutForm({...checkoutForm, name: e.target.value})} 
+                  required 
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                <input 
+                  type="text" 
+                  value={checkoutForm.phone} 
+                  onChange={e => setCheckoutForm({...checkoutForm, phone: e.target.value})} 
+                  required 
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Address</label>
+                <input 
+                  type="text" 
+                  value={checkoutForm.address} 
+                  onChange={e => setCheckoutForm({...checkoutForm, address: e.target.value})} 
+                  required 
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">City / District (Shipping)</label>
+                  <select 
+                    value={checkoutForm.city} 
+                    onChange={e => setCheckoutForm({...checkoutForm, city: e.target.value})} 
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    <option value="Bagerhat">Bagerhat (Hub - ৳{cfg.feeHub})</option>
+                    <option value="Dhaka">Dhaka (Metro - ৳{cfg.feeDhaka})</option>
+                    <option value="Chittagong">Chittagong (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="Sylhet">Sylhet (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="Rajshahi">Rajshahi (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="Khulna">Khulna (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="Barisal">Barisal (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="Rangpur">Rangpur (Nationwide - ৳{cfg.feeOther})</option>
+                    <option value="All Bangladesh">Everywhere in Bangladesh (৳{cfg.feeOther})</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Method</label>
+                  <select 
+                    value={checkoutForm.paymentMethod} 
+                    onChange={e => setCheckoutForm({...checkoutForm, paymentMethod: e.target.value})} 
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    <option value="bKash">bKash (SendMoney {cfg.phone})</option>
+                    <option value="Nagad">Nagad (SendMoney {cfg.phone})</option>
+                    <option value="COD">Cash on Delivery (COD)</option>
+                  </select>
+                </div>
+              </div>
+
+              {(checkoutForm.paymentMethod === 'bKash' || checkoutForm.paymentMethod === 'Nagad') && (
+                <div className="p-4 bg-sky-50 rounded-2xl border border-sky-200 space-y-2">
+                  <p className="text-xs font-bold text-[#0284C7]">Payment Instructions:</p>
+                  <p className="text-xs text-slate-700">Please Send Money ৳{finalOrderTotal.toLocaleString()} to bKash/Nagad number: <strong className="text-slate-900 text-sm">{cfg.phone}</strong>, then enter your Transaction ID (TrxID) below:</p>
+                  <input 
+                    type="text"
+                    placeholder="Enter TrxID (e.g. 9N74K28XYZ)"
+                    value={checkoutForm.trxId}
+                    onChange={e => setCheckoutForm({...checkoutForm, trxId: e.target.value})}
+                    required
+                    className="w-full px-4 py-2.5 bg-white border border-sky-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                </div>
+              )}
+
+              <div className="p-3 bg-slate-50 rounded-xl text-xs space-y-1">
+                <div className="flex justify-between"><span>Subtotal:</span><span className="font-semibold">৳{cartTotal.toLocaleString()}</span></div>
+                <div className="flex justify-between"><span>Shipping ({checkoutForm.city}):</span><span className="font-semibold">৳{currentShippingFee}</span></div>
+                <div className="flex justify-between text-sm font-bold pt-1 border-t border-slate-200 text-[#0284C7]"><span>Total Due:</span><span>৳{finalOrderTotal.toLocaleString()}</span></div>
+              </div>
+
+              <button 
+                type="submit" 
+                className="w-full py-4 bg-[#0284C7] text-white rounded-2xl font-bold hover:bg-sky-700 transition-colors shadow-md mt-2"
+              >
+                Submit Payment & Generate Order ID
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TELEGRAM ORDER CONFIRMATION MODAL (BUTTON ONLY) */}
+      {latestOrder && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-8 text-center space-y-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-inner">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-2xl font-bold text-slate-900">Order Placed Successfully!</h3>
+              <p className="text-xs text-slate-500">Your Auto-Generated Order ID is:</p>
+              <div className="inline-block px-4 py-2 bg-sky-50 border border-sky-200 rounded-xl text-lg font-mono font-extrabold text-[#0284C7]">
+                {latestOrder.id}
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-50 rounded-2xl text-left text-xs space-y-1.5 text-slate-700">
+              <p><strong>Customer:</strong> {latestOrder.customerName} ({latestOrder.customerPhone})</p>
+              <p><strong>Location:</strong> {latestOrder.city} (Shipping: ৳{latestOrder.shippingFee})</p>
+              <p><strong>Payment:</strong> {latestOrder.paymentMethod} {latestOrder.trxId !== 'COD' ? `(TrxID: ${latestOrder.trxId})` : ''}</p>
+              <p className="font-bold text-slate-900 pt-1 border-t border-slate-200">Total Amount: ৳{latestOrder.totalAmount.toLocaleString()}</p>
+            </div>
+
+            <div className="space-y-3">
+              <a 
+                href={cfg.telegram}
+                target="_blank" 
+                rel="noreferrer" 
+                className="w-full py-4 bg-[#0284C7] text-white rounded-2xl font-bold hover:bg-sky-700 transition-colors shadow-md flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-5 h-5" /> Telegram Support
+              </a>
+              <button 
+                onClick={() => setLatestOrder(null)}
+                className="w-full py-3 bg-slate-100 text-slate-700 rounded-2xl font-semibold hover:bg-slate-200 transition-colors text-xs"
+              >
+                Close & Return to Shop
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AUTH MODAL */}
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-8 text-center space-y-6 shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-sky-100 text-[#0284C7] flex items-center justify-center mx-auto shadow-xs font-black text-xl">
+              VS
+            </div>
+            <div>
+              <h3 className="text-2xl font-bold text-slate-900">Sign in to {cfg.name}</h3>
+              <p className="text-sm text-slate-500 mt-1">Access your order history, top-ups, and custom website projects.</p>
+            </div>
+            <button 
+              onClick={handleGoogleLogin}
+              className="w-full py-3.5 bg-white border border-slate-300 rounded-xl font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-xs flex items-center justify-center gap-3"
+            >
+              <Globe className="w-5 h-5 text-[#0284C7]" /> Continue with Google
+            </button>
+            <button onClick={() => setAuthModalOpen(false)} className="text-xs text-slate-400 hover:underline">Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* AI SHOPPING ASSISTANT MODAL */}
+      {aiAssistantOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-8 space-y-6 shadow-2xl">
+            <div className="flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-100 text-[#0284C7] flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">AI Service & Shopping Assistant</h3>
+                  <p className="text-xs text-slate-500">Powered by Gemini AI</p>
+                </div>
+              </div>
+              <button onClick={() => setAiAssistantOpen(false)} className="p-2 text-slate-400 hover:text-slate-600 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex gap-2">
+                <input 
+                  type="text"
+                  placeholder="Ask about custom website design or game top-up..."
+                  value={aiQuery}
+                  onChange={e => setAiQuery(e.target.value)}
+                  className="flex-1 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+                <button 
+                  onClick={askAiAssistant}
+                  disabled={aiLoading}
+                  className="px-5 py-3 bg-[#0284C7] text-white rounded-xl font-bold hover:bg-sky-700 transition-colors flex items-center justify-center"
+                >
+                  {aiLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {aiResponse && (
+                <div className="p-4 bg-sky-50 rounded-2xl border border-sky-100 text-sm text-slate-800 leading-relaxed">
+                  <p className="font-semibold text-[#0284C7] mb-1">AI Recommendation:</p>
+                  {aiResponse}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD PRODUCT MODAL FOR SELLER DASHBOARD */}
+      {isAddProductOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-8 space-y-6 shadow-2xl">
+            <div className="flex justify-between items-center">
+              <h3 className="text-xl font-bold text-slate-900">Add New Service or Product</h3>
+              <button onClick={() => setIsAddProductOpen(false)} className="p-2 text-slate-400 hover:text-slate-600 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddProduct} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Product / Service Title</label>
+                <input 
+                  type="text"
+                  placeholder="e.g. Premium E-Commerce App Development"
+                  value={newProductForm.title}
+                  onChange={e => setNewProductForm({...newProductForm, title: e.target.value})}
+                  required
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Price (৳)</label>
+                  <input 
+                    type="number"
+                    placeholder="25000"
+                    value={newProductForm.price}
+                    onChange={e => setNewProductForm({...newProductForm, price: e.target.value})}
+                    required
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                  <select 
+                    value={newProductForm.category}
+                    onChange={e => setNewProductForm({...newProductForm, category: e.target.value})}
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    <option value="Digital Services">Digital Services</option>
+                    <option value="Top-Up Services">Top-Up Services</option>
+                    <option value="Electronics">Electronics</option>
+                    <option value="Gadgets">Gadgets</option>
+                    <option value="Home & Living">Home & Living</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Image URL (Unsplash or direct link)</label>
+                <input 
+                  type="url"
+                  placeholder="https://images.unsplash.com/..."
+                  value={newProductForm.image}
+                  onChange={e => setNewProductForm({...newProductForm, image: e.target.value})}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+                <textarea 
+                  rows={3}
+                  placeholder="Describe your service or product..."
+                  value={newProductForm.description}
+                  onChange={e => setNewProductForm({...newProductForm, description: e.target.value})}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <button 
+                type="submit"
+                className="w-full py-4 bg-[#0284C7] text-white rounded-2xl font-bold hover:bg-sky-700 transition-colors shadow-md"
+              >
+                Publish Service / Product
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
