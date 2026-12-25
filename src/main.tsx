@@ -1,5 +1,9 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { loadConfig, applyTheme } from './config';
 
-createRoot(document.getElementById('root')!).render(<App />);
+loadConfig().then(() => {
+  createRoot(document.getElementById('root')!).render(<App />);
+  applyTheme();
+});
